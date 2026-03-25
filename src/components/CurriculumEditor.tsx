@@ -1,17 +1,24 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Curriculum, CurriculumSection } from '../types';
 import { useReactToPrint } from 'react-to-print';
 import { PrintableView } from './PrintableView';
+import { generateCurriculumFromSources } from '../utils/claude';
+import type { TokenUsage } from '../utils/claude';
 
 interface Props {
   curriculum: Curriculum;
   onChange: (updated: Curriculum) => void;
+  onUsage?: (usage: TokenUsage) => void;
 }
 
-export const CurriculumEditor: React.FC<Props> = ({ curriculum, onChange }) => {
+export const CurriculumEditor: React.FC<Props> = ({ curriculum, onChange, onUsage }) => {
   const { t } = useTranslation();
   const printRef = useRef<HTMLDivElement>(null);
+  const [generating, setGenerating] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
+  const [classDuration, setClassDuration] = useState(60);
+  const [durationChanged, setDurationChanged] = useState(false);
 
   const handlePrint = useReactToPrint({
     contentRef: printRef,
@@ -21,6 +28,39 @@ export const CurriculumEditor: React.FC<Props> = ({ curriculum, onChange }) => {
       body { font-family: 'Noto Sans JP', sans-serif; font-size: 11pt; }
     `,
   });
+
+  const handleAutoGenerate = async (skipConfirm = false) => {
+    if (curriculum.wikiSources.length === 0) {
+      setGenError('先にWikipediaソースを追加してください。');
+      return;
+    }
+    if (!skipConfirm && !window.confirm('現在のカリキュラム内容をAIで上書きします。よろしいですか？')) return;
+
+    setGenerating(true);
+    setGenError(null);
+    try {
+      const { curriculum: result, usage } = await generateCurriculumFromSources(
+        curriculum.wikiSources,
+        curriculum.level,
+        curriculum.language,
+        curriculum.categoryPath,
+        classDuration,
+        curriculum.title
+      );
+      onChange({
+        ...curriculum,
+        title: result.title || curriculum.title,
+        sections: result.sections,
+        positiveHints: result.positiveHints,
+        updatedAt: new Date().toISOString(),
+      });
+      onUsage?.(usage);
+    } catch (e: unknown) {
+      setGenError(e instanceof Error ? e.message : 'エラーが発生しました。');
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   const updateSection = (id: string, field: keyof CurriculumSection, value: string | number) => {
     onChange({
@@ -80,6 +120,30 @@ export const CurriculumEditor: React.FC<Props> = ({ curriculum, onChange }) => {
 
   return (
     <div className="curriculum-editor">
+      {/* Auto generate banner */}
+      <div className="ai-generate-banner">
+        <div className="ai-banner-text">
+          <span className="ai-icon">✨</span>
+          <span>
+            {curriculum.wikiSources.length > 0
+              ? `${curriculum.wikiSources.length}件のソースをもとにAIがカリキュラムを自動作成します`
+              : 'Wikipediaソースを追加するとAI自動作成が使えます'}
+          </span>
+        </div>
+        <button
+          className={`btn btn-ai ${generating ? 'generating' : ''}`}
+          onClick={() => handleAutoGenerate()}
+          disabled={generating || curriculum.wikiSources.length === 0}
+        >
+          {generating ? (
+            <><span className="spinner" />AIが作成中...</>
+          ) : (
+            <>✨ AIでカリキュラムを自動作成</>
+          )}
+        </button>
+      </div>
+      {genError && <p className="error-text gen-error">⚠️ {genError}</p>}
+
       {/* Title */}
       <div className="field-group">
         <label className="field-label">{t('curriculumTitle')}</label>
@@ -95,10 +159,56 @@ export const CurriculumEditor: React.FC<Props> = ({ curriculum, onChange }) => {
 
       {/* Total time */}
       <div className="time-summary">
-        <span className="badge">{t('lesson60')}</span>
-        <span className={`total-time ${totalTime > 60 ? 'over-time' : totalTime === 60 ? 'exact-time' : ''}`}>
-          {t('totalTime')}: {totalTime}{t('minutes')} {totalTime > 60 ? '⚠️ 60分超過' : totalTime === 60 ? '✅' : ''}
+        <span className="badge">授業時間</span>
+        <input
+          type="number"
+          className="duration-input"
+          value={classDuration}
+          min={1}
+          max={360}
+          onChange={(e) => { setClassDuration(Number(e.target.value)); setDurationChanged(true); }}
+        />
+        <span className="time-unit">分</span>
+        {durationChanged && curriculum.wikiSources.length > 0 && (
+          <button
+            className="btn btn-apply"
+            onClick={() => { setDurationChanged(false); handleAutoGenerate(true); }}
+            disabled={generating}
+          >
+            {generating ? <><span className="spinner" />再生成中...</> : '↺ 反映'}
+          </button>
+        )}
+
+        <span className="time-divider">|</span>
+        <span className={`total-time ${totalTime > classDuration ? 'over-time' : totalTime === classDuration ? 'exact-time' : ''}`}>
+          使用: {totalTime}{t('minutes')}
+          {totalTime > classDuration
+            ? ` ⚠️ ${totalTime - classDuration}分超過`
+            : totalTime === classDuration
+            ? ' ✅ ぴったり'
+            : ` (残り ${classDuration - totalTime}分)`}
         </span>
+        {totalTime !== classDuration && (
+          <button
+            className="btn btn-fix"
+            title="時間のずれを自動補正する"
+            onClick={() => {
+              const diff = classDuration - totalTime;
+              const maxIdx = curriculum.sections.reduce(
+                (maxI, s, i, arr) => ((s.timeMinutes ?? 0) > (arr[maxI].timeMinutes ?? 0) ? i : maxI), 0
+              );
+              onChange({
+                ...curriculum,
+                sections: curriculum.sections.map((s, i) =>
+                  i === maxIdx ? { ...s, timeMinutes: Math.max(1, (s.timeMinutes ?? 0) + diff) } : s
+                ),
+                updatedAt: new Date().toISOString(),
+              });
+            }}
+          >
+            🔧 自動補正
+          </button>
+        )}
       </div>
 
       {/* Sections */}
@@ -118,7 +228,7 @@ export const CurriculumEditor: React.FC<Props> = ({ curriculum, onChange }) => {
                   className="time-input"
                   value={section.timeMinutes ?? 0}
                   min={0}
-                  max={60}
+                  max={360}
                   onChange={(e) => updateSection(section.id, 'timeMinutes', Number(e.target.value))}
                 />
                 <span className="time-unit">{t('minutes')}</span>

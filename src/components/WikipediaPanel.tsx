@@ -7,9 +7,10 @@ interface Props {
   language: Language;
   addedUrls: string[];
   onAdd: (result: WikipediaResult) => void;
+  onAddAll?: (results: WikipediaResult[]) => void;
 }
 
-export const WikipediaPanel: React.FC<Props> = ({ language, addedUrls, onAdd }) => {
+export const WikipediaPanel: React.FC<Props> = ({ language, addedUrls, onAdd, onAddAll }) => {
   const { t } = useTranslation();
   const [keyword, setKeyword] = useState('');
   const { results, loading, error, search } = useWikipedia();
@@ -37,7 +38,17 @@ export const WikipediaPanel: React.FC<Props> = ({ language, addedUrls, onAdd }) 
 
       {results.length > 0 && (
         <div className="wiki-results">
-          <h4 className="section-subtitle">{t('wikiResults')}</h4>
+          <div className="wiki-results-header">
+            <h4 className="section-subtitle">{t('wikiResults')}（{results.length}件）</h4>
+            {results.some((r) => !addedUrls.includes(r.url)) && (
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => onAddAll?.(results.filter((r) => !addedUrls.includes(r.url)))}
+              >
+                ✚ すべて追加
+              </button>
+            )}
+          </div>
           {results.map((r) => {
             const isAdded = addedUrls.includes(r.url);
             return (

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import './i18n';
 import type { Language, Level, Curriculum, WikipediaResult } from './types';
+import type { TokenUsage } from './utils/claude';
+import { calcCost } from './utils/claude';
 import { CategorySelector } from './components/CategorySelector';
 import { WikipediaPanel } from './components/WikipediaPanel';
 import { CurriculumEditor } from './components/CurriculumEditor';
@@ -43,6 +45,17 @@ export default function App() {
     createNewCurriculum('ja', 'high')
   );
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved'>('idle');
+  const [sessionUsage, setSessionUsage] = useState<TokenUsage>({ inputTokens: 0, outputTokens: 0 });
+
+  const addUsage = (usage: TokenUsage) => {
+    setSessionUsage((prev) => ({
+      inputTokens: prev.inputTokens + usage.inputTokens,
+      outputTokens: prev.outputTokens + usage.outputTokens,
+    }));
+  };
+
+  const totalCostUSD = calcCost(sessionUsage);
+  const totalTokens = sessionUsage.inputTokens + sessionUsage.outputTokens;
 
   const changeLanguage = (lang: Language) => {
     setLanguage(lang);
@@ -101,6 +114,22 @@ export default function App() {
     <div className="app">
       <header className="app-header">
         <h1 className="app-title">📜 {t('appTitle')}</h1>
+
+        {/* Token usage display */}
+        <div className="token-usage">
+          <span className="token-label">🤖 AI使用量</span>
+          <span className="token-count">{totalTokens.toLocaleString()} tokens</span>
+          <span className="token-cost">${totalCostUSD.toFixed(4)}</span>
+          <a
+            href="https://console.anthropic.com/settings/cost"
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-console"
+          >
+            Console →
+          </a>
+        </div>
+
         <div className="header-actions">
           <select
             className="select-box select-lang"
@@ -155,6 +184,7 @@ export default function App() {
               language={language}
               addedUrls={curriculum.wikiSources.map((s) => s.url)}
               onAdd={handleAddSource}
+              onAddAll={(results) => results.forEach(handleAddSource)}
             />
           </div>
         </aside>
@@ -163,6 +193,7 @@ export default function App() {
           <CurriculumEditor
             curriculum={curriculum}
             onChange={setCurriculum}
+            onUsage={addUsage}
           />
         </main>
       </div>
